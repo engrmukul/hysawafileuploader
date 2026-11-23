@@ -49,6 +49,12 @@ Route::post('/update-current-image', [FileUploadController::class, 'updateCurren
 //update-image-status (active/inactive)
 Route::post('/update-image-status', [FileUploadController::class, 'updateImageStatus'])->name('update-image-status');
 
+//delete-image (remove an individual previous image)
+Route::post('/delete-image', [FileUploadController::class, 'deleteImage'])->name('delete-image');
+
+//delete-inspection-image (remove one sanitary inspection image from database and storage)
+Route::post('/delete-inspection-image', [FileUploadController::class, 'deleteInspectionImage'])->name('delete-inspection-image');
+
 
 //institution-edit
 Route::get('/institution-edit/', [InstitutionController::class, 'edit'])->name('institution.edit');

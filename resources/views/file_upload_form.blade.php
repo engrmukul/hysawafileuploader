@@ -158,29 +158,17 @@
                                     @endphp
 
                                     @if(!empty($sanv2))
-                                        @if(!empty($sanv2->image1))
-                                            <div class="preview-img-wrapper">
-                                                <img src="{{ 'http://www.hysawa.com/mis/public/' . ltrim($sanv2->image1, '/') }}"
-                                                    class="preview-img"
-                                                    style="width:100px;height:100px;object-fit:cover;">
-                                            </div>
-                                        @endif
-
-                                        @if(!empty($sanv2->image2))
-                                            <div class="preview-img-wrapper">
-                                                <img src="{{ 'http://www.hysawa.com/mis/public/' . ltrim($sanv2->image2, '/') }}"
-                                                    class="preview-img"
-                                                    style="width:100px;height:100px;object-fit:cover;">
-                                            </div>
-                                        @endif
-
-                                        @if(!empty($sanv2->image3))
-                                            <div class="preview-img-wrapper">
-                                                <img src="{{ 'http://www.hysawa.com/mis/public/' . ltrim($sanv2->image3, '/') }}"
-                                                    class="preview-img"
-                                                    style="width:100px;height:100px;object-fit:cover;">
-                                            </div>
-                                        @endif
+                                        @foreach (['image1', 'image2', 'image3'] as $slot)
+                                            @if(!empty($sanv2->$slot))
+                                                <div class="preview-img-wrapper">
+                                                    <img src="{{ 'http://www.hysawa.com/mis/public/' . ltrim($sanv2->$slot, '/') }}"
+                                                        class="preview-img"
+                                                        style="width:100px;height:100px;object-fit:cover;">
+                                                    <button type="button" class="remove-img-btn delete-image-btn" data-url="/delete-inspection-image"
+                                                        data-inspection-id="{{ $sanv2->id }}" data-slot="{{ $slot }}" title="Delete image">&times;</button>
+                                                </div>
+                                            @endif
+                                        @endforeach
                                     @else
                                         @foreach ($allImages as $img)
                                             @php
@@ -215,6 +203,7 @@
                                             <div class="preview-img-wrapper">
                                                 <img src="{{ $imgPath }}" class="preview-img"
                                                     style="width:100px;height:100px;object-fit:cover;">
+                                                <button type="button" class="remove-img-btn delete-image-btn" data-image-id="{{ $img->id }}" title="Delete image">&times;</button>
                                                 <div class="current-image-radio">
                                                     <input type="radio" name="current_image" class="current-image-selector"
                                                         data-image-id="{{ $img->id }}"
@@ -626,6 +615,7 @@
                             var isActive = image.status !== 'inactive';
                             var wrapper = $('<div class="preview-img-wrapper"></div>');
                             wrapper.append('<img src="' + image.url + '" class="preview-img" style="width:100px;height:100px;object-fit:cover;">');
+                            wrapper.append('<button type="button" class="remove-img-btn delete-image-btn" data-image-id="' + image.id + '" title="Delete image">&times;</button>');
                             wrapper.append(
                                 '<div class="current-image-radio">' +
                                     '<input type="radio" name="current_image" class="current-image-selector" data-image-id="' + image.id + '"' +
@@ -776,6 +766,7 @@
                                      var isActive = image.status !== 'inactive';
                                      var wrapper = $('<div class="preview-img-wrapper"></div>');
                                      wrapper.append('<img src="' + imgUrl + '" class="preview-img" style="width:100px;height:100px;object-fit:cover;">');
+                                     wrapper.append('<button type="button" class="remove-img-btn delete-image-btn" data-image-id="' + image.id + '" title="Delete image">&times;</button>');
                                      wrapper.append(
                                          '<div class="current-image-radio">' +
                                              '<input type="radio" name="current_image" class="current-image-selector" data-image-id="' + image.id + '"' +
@@ -827,20 +818,22 @@
                         type: 'GET',
                         dataType: 'json',
                         success: function (data) {
-                            var images = Object.values(data);
-                            if (images.length) {
-                                $.each(images, function (i, image) {
+                            $prevImg.empty();
+                            $.each(['image1', 'image2', 'image3'], function (i, slot) {
+                                var image = data[slot];
 
-                                    if (!image || image.trim() === '') {
-                                        return; // continue to next iteration
-                                    }
+                                if (!image || image.trim() === '') {
+                                    return; // continue to next iteration
+                                }
 
-                                    $prevImg.empty();
-
-                                    var imgUrl = ("{{ Storage::disk('mis_uploads')->url('/') }}" + image).replace('upload/upload', 'upload');
-                                    var imgTag = '<img src="' + imgUrl + '" class="preview-img" style="width:100px;height:100px;object-fit:cover;">';
-                                    $prevImg.append(imgTag);
-                                });
+                                var imgUrl = ("{{ Storage::disk('mis_uploads')->url('/') }}" + image).replace('upload/upload', 'upload');
+                                var wrapper = $('<div class="preview-img-wrapper"></div>');
+                                wrapper.append('<img src="' + imgUrl + '" class="preview-img" style="width:100px;height:100px;object-fit:cover;">');
+                                wrapper.append('<button type="button" class="remove-img-btn delete-image-btn" data-url="/delete-inspection-image" data-inspection-id="' + data.id + '" data-slot="' + slot + '" title="Delete image">&times;</button>');
+                                $prevImg.append(wrapper);
+                            });
+                            if (!$prevImg.find('img').length) {
+                                $prevImg.html('<span class="text-muted">No previous image found.</span>');
                             }
                         },
                         error: function () {
@@ -946,6 +939,48 @@
                 });
             });
 
+            // Handle deleting an individual previous image
+            $(document).on('click', '.delete-image-btn', function () {
+                var $btn = $(this);
+                var $wrapper = $btn.closest('.preview-img-wrapper');
+
+                if ($wrapper.find('.current-image-selector').is(':checked')) {
+                    showNotification('The current image cannot be deleted.', 'danger');
+                    return;
+                }
+
+                if (!confirm('Are you sure you want to delete this image?')) {
+                    return;
+                }
+
+                $.ajax({
+                    url: $btn.data('url') || '/delete-image',
+                    type: 'POST',
+                    data: {
+                        _token: '{{ csrf_token() }}',
+                        image_id: $btn.data('image-id'),
+                        inspection_id: $btn.data('inspection-id'),
+                        slot: $btn.data('slot')
+                    },
+                    success: function (response) {
+                        if (response.success) {
+                            showNotification('Image deleted successfully.', 'success');
+                            var $prevImg = $wrapper.closest('#previous-image-preview');
+                            $wrapper.remove();
+                            if (!$prevImg.find('img').length) {
+                                $prevImg.html('<span class="text-muted">No previous image found.</span>');
+                            }
+                        } else {
+                            showNotification(response.message || 'Failed to delete image.', 'danger');
+                        }
+                    },
+                    error: function (xhr) {
+                        var message = (xhr.responseJSON && xhr.responseJSON.message) ? xhr.responseJSON.message : 'Error deleting image.';
+                        showNotification(message, 'danger');
+                    }
+                });
+            });
+
             // Function to show notification
             function showNotification(message, type) {
                 // Remove existing notification if any
@@ -978,10 +1013,15 @@
 
             if (uploadType === 'institute' || uploadType === 'infrastructure') {
                 maxLimit = 1;
+            } else if (uploadType === 'inspection') {
+                // Previous inspection images are kept, so only the empty slots are available
+                maxLimit -= document.querySelectorAll('#previous-image-preview [data-slot]').length;
             }
 
             if (input.files.length > maxLimit) {
-                alert(`You can upload a maximum of ${maxLimit} image${maxLimit > 1 ? 's' : ''}.`);
+                alert(maxLimit > 0
+                    ? `You can upload a maximum of ${maxLimit} image${maxLimit > 1 ? 's' : ''}.`
+                    : 'This inspection already has 3 images. Remove one before uploading.');
                 input.value = '';
             }
         }

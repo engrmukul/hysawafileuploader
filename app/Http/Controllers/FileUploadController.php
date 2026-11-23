@@ -305,8 +305,20 @@ class FileUploadController extends Controller
             $school = DB::table('sp_school')->where('id', $sanitaryInspection->school_id)->first();
             $distId = $school->distid ?? null;
 
-            $uploadedImages = [];
-            foreach ($request->file('files') as $key => $file) {
+            // Keep previous images: new ones only fill the empty image1..image3 slots
+            $files = $request->file('files', []);
+            $freeSlots = array_values(array_filter(['image1', 'image2', 'image3'], function ($slot) use ($sanitaryInspection) {
+                return empty($sanitaryInspection->$slot);
+            }));
+
+            if (count($files) > count($freeSlots)) {
+                return redirect()->back()->withErrors([
+                    'files' => 'An inspection can have at most 3 images. Remove a previous image before uploading more.',
+                ])->withInput();
+            }
+
+            $data = [];
+            foreach ($files as $key => $file) {
                 // Convert to jpg
                 $image = Image::make($file)->resize(800, 600, function ($constraint) {
                     $constraint->aspectRatio(); // Keeps the original aspect ratio
@@ -318,15 +330,13 @@ class FileUploadController extends Controller
                  //IF DISTRICT IS KHULNA THEN SAVE IN khulna_uploads
                 $path = 'sp_si_img/' . $filename;
                 \Storage::disk('mis_uploads')->put($path, $image);
-                $uploadedImages[] = 'upload/sp_si_img/' . $filename;
+                $data[$freeSlots[$key]] = 'upload/sp_si_img/' . $filename;
 
             }
 
-            DB::table('sp_san_inspection_v2')->where('id', $sanitaryInspection->id)->update([
-                'image1' => $uploadedImages[0] ?? null,
-                'image2' => $uploadedImages[1] ?? null,
-                'image3' => $uploadedImages[2] ?? null,
-            ]);
+            if ($data) {
+                DB::table('sp_san_inspection_v2')->where('id', $sanitaryInspection->id)->update($data);
+            }
 
         }
 
@@ -446,7 +456,7 @@ class FileUploadController extends Controller
         $inspectionImages = \DB::table('sp_san_inspection_v2')
             ->where('infrastructure_id', $infrastructure_id)
             ->where('inspection_date', $inspaction_date)
-            ->first(['image1', 'image2', 'image3']);
+            ->first(['id', 'image1', 'image2', 'image3']);
 
         if (!$inspectionImages) {
             return response()->json(['error' => 'No inspection images found'], 404);
@@ -522,6 +532,65 @@ class FileUploadController extends Controller
         DB::table('sp_images')->where('id', $imageId)->update(['status' => $status]);
 
         return response()->json(['success' => true, 'message' => 'Image status updated successfully', 'status' => $status]);
+    }
+
+    /**
+     * Delete an individual image record from sp_images table.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function deleteImage(Request $request)
+    {
+        $imageId = $request->input('image_id');
+
+        if (!$imageId) {
+            return response()->json(['success' => false, 'message' => 'Image ID is required'], 400);
+        }
+
+        $image = DB::table('sp_images')->where('id', $imageId)->first();
+
+        if (!$image) {
+            return response()->json(['success' => false, 'message' => 'Image not found'], 404);
+        }
+
+        if (isset($image->is_current_image) && $image->is_current_image == 1) {
+            return response()->json(['success' => false, 'message' => 'The current image cannot be deleted'], 422);
+        }
+
+        DB::table('sp_images')->where('id', $imageId)->delete();
+
+        return response()->json(['success' => true, 'message' => 'Image deleted successfully']);
+    }
+
+    /**
+     * Delete one sanitary inspection image (image1, image2 or image3) from
+     * sp_san_inspection_v2 and remove its file from storage.
+     *
+     * @param  \Illuminate\Http\Request  $request
+     * @return \Illuminate\Http\JsonResponse
+     */
+    public function deleteInspectionImage(Request $request)
+    {
+        $inspectionId = $request->input('inspection_id');
+        $slot = $request->input('slot');
+
+        if (!$inspectionId || !in_array($slot, ['image1', 'image2', 'image3'], true)) {
+            return response()->json(['success' => false, 'message' => 'Inspection ID and a valid image slot are required'], 400);
+        }
+
+        $inspection = DB::table('sp_san_inspection_v2')->where('id', $inspectionId)->first();
+
+        if (!$inspection || empty($inspection->$slot)) {
+            return response()->json(['success' => false, 'message' => 'Image not found'], 404);
+        }
+
+        DB::table('sp_san_inspection_v2')->where('id', $inspectionId)->update([$slot => null]);
+
+        // Stored as "upload/sp_si_img/<file>" relative to mis/public; the mis_uploads disk root is mis/public/upload
+        Storage::disk('mis_uploads')->delete(preg_replace('#^/?upload/#', '', $inspection->$slot));
+
+        return response()->json(['success' => true, 'message' => 'Image deleted successfully']);
     }
 
 }
